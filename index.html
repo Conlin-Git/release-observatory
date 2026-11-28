@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.github.com; frame-src blob:; base-uri 'none'; form-action 'none'">
+<title>私人空间</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;color:#eef6f4;background:#162431;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}main{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px}section{width:min(100%,400px);padding:36px;border:1px solid #475961;border-radius:20px;background:#20313e}h1{margin:20px 0 5px;font-size:32px;letter-spacing:-.04em}p{margin:0;color:#c6d3d8}.icon{width:50px;height:50px;display:grid;place-items:center;border-radius:15px;background:#344a50;color:#a7e7c9}.icon svg{width:27px}button{margin:26px 0 12px;width:100%;border:0;border-radius:9px;padding:12px;background:#a7e7c9;color:#162a24;font:inherit;font-weight:600;cursor:pointer;transition:background .16s}button:hover{background:#c3f3db}button:focus-visible{outline:3px solid white;outline-offset:4px}small{color:#a8b9be}#error{color:#ffd1be;margin-top:12px}#error:empty{display:none}iframe{position:fixed;inset:0;border:0;width:100%;height:100%;background:white}[hidden]{display:none!important}
+</style></head>
+<body><main><section><div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg></div><h1>私人空间</h1><p>选择本机的密钥文件，解锁看板。</p><input type="file" accept=".json,application/json" id="file" hidden><button id="open">选择密钥文件</button><small>密钥只在当前浏览器标签页中读取。</small><p id="error" role="alert"></p></section></main>
+<script>
+'use strict';
+const file=document.querySelector('#file'),button=document.querySelector('#open'),err=document.querySelector('#error'),main=document.querySelector('main');
+let frame=null,objectURL=null;
+button.onclick=()=>file.click();
+function lock(){
+  if(frame)frame.remove();
+  if(objectURL)URL.revokeObjectURL(objectURL);
+  frame=null;objectURL=null;file.value='';main.hidden=false;button.focus();
+}
+window.addEventListener('message',e=>{if(frame&&e.source===frame.contentWindow&&e.data==='lock-dashboard')lock()});
+window.addEventListener('pagehide',lock);
+file.onchange=async()=>{
+  const selected=file.files[0]; if(!selected)return;
+  err.textContent='';button.disabled=true;button.textContent='正在解锁…';
+  try{
+    if(selected.size>4096)throw Error();
+    const key=JSON.parse(await selected.text());
+    if(key.format!=='private-dashboard-key-v1')throw Error();
+    const bytes=Uint8Array.from(atob(key.key),c=>c.charCodeAt(0));
+    if(bytes.length!==32)throw Error();
+    const secret=await crypto.subtle.importKey('raw',bytes,{name:'AES-GCM'},false,['decrypt']);
+    let encrypted;
+    try{const result=await fetch('./vault.bin',{cache:'no-store',credentials:'omit'});if(!result.ok)throw Error();encrypted=new Uint8Array(await result.arrayBuffer())}
+    catch{err.textContent='加密文件读取失败，请检查网络后重试。';return}
+    const html=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.slice(0,12),additionalData:new TextEncoder().encode('release-observatory/v1')},secret,encrypted.slice(12));
+    objectURL=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+    frame=document.createElement('iframe');frame.title='私人看板';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src=objectURL;document.body.append(frame);main.hidden=true;
+  }catch{err.textContent='解锁失败，请确认密钥文件正确，或重新载入页面。'}
+  finally{file.value='';button.disabled=false;button.textContent='选择密钥文件'}
+};
+</script></body></html>
